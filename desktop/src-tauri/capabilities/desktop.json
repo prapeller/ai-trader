@@ -1,0 +1,6 @@
+{
+  "identifier": "desktop",
+  "description": "Allow handling close requests for the local trading window",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-destroy"]
+}

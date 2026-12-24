@@ -1,0 +1,10 @@
+fastapi>=0.116,<1
+uvicorn>=0.35,<1
+httpx>=0.28,<1
+websockets>=15,<17
+pydantic>=2.11,<3
+keyring>=25.6,<27
+cryptography>=45
+PyJWT[crypto]>=2.10,<3
+pyinstaller>=6.15,<7
+pillow>=11,<14
