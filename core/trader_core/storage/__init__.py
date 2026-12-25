@@ -73,8 +73,10 @@ class Store:
         migrate(self.db, self.root)
         self.host = self.get("host") or uuid.uuid4().urn
         self.put("host", self.host)
-        if self.active():
-            self.change("review", "Перезапуск. Автовход заблокирован. Сверьте позицию и ордера.")
+        for session in self.active_sessions():
+            if "run" in session["plan"]:
+                session["plan"]["run"].update(paused=True, running=False)
+            self.change("review", "Перезапуск. Автовход заблокирован. Сверьте позицию и ордера.", session["plan"])
 
     def get(self, name):
         row = self.db.execute("SELECT value FROM settings WHERE name=?", (name,)).fetchone()
@@ -84,22 +86,35 @@ class Store:
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (name, json.dumps(value)))
 
-    def active(self):
-        row = self.db.execute("SELECT * FROM sessions WHERE status!='done'").fetchone()
+    def active_sessions(self):
+        return [dict(row) | {"plan": json.loads(row["plan"])} for row in
+                self.db.execute("SELECT * FROM sessions WHERE status!='done' ORDER BY rowid")]
+
+    def active(self, session_id):
+        row = self.db.execute("SELECT * FROM sessions WHERE id=? AND status!='done'", (session_id,)).fetchone()
         if row:
             return dict(row) | {"plan": json.loads(row["plan"])}
 
     def start(self, plan, expires):
         with self.db:
-            self.db.execute("INSERT INTO sessions VALUES (?,?,?,'sending',?,?,'')",
-                            (plan["id"], plan["env"], plan["symbol"], json.dumps(plan), expires))
+            self.db.execute("""INSERT INTO sessions(id,environment,symbol,status,plan,expires,message,chat_id)
+                               VALUES (?,?,?,'sending',?,?,'',?)""",
+                            (plan["id"], plan["env"], plan["symbol"], json.dumps(plan), expires, plan["chatId"]))
             self.record(plan["id"], f'{plan["env"]} · {plan["symbol"]} · план подтверждён')
 
-    def change(self, status, message, plan=None):
-        current = self.active()
+    def change(self, status, message, plan):
+        current = self.active(plan["id"])
+        if not current:
+            raise ValueError("Сессия уже завершена.")
+        if status == "done" and "pilot" in plan:
+            # The chat owns free-form text. Do not retain it in a finished trading record.
+            plan.pop("brief", None)
+            plan["pilot"].pop("strategy", None)
+            plan["run"].pop("history", None)
+            plan["run"].pop("clarification", None)
         with self.db:
             self.db.execute("UPDATE sessions SET status=?,message=?,plan=? WHERE id=?",
-                            (status, message, json.dumps(plan or current["plan"]), current["id"]))
+                            (status, message, json.dumps(plan), current["id"]))
             if message != current["message"]:
                 self.record(current["id"], message)
 
@@ -108,7 +123,9 @@ class Store:
                         (int(time.time()), session, message))
 
     def events(self):
-        return [dict(row) for row in self.db.execute("SELECT * FROM events ORDER BY sequence DESC LIMIT 40")]
+        return [dict(row) for row in self.db.execute(
+            """SELECT e.*,s.symbol,s.environment FROM events e LEFT JOIN sessions s ON s.id=e.session_id
+               ORDER BY e.sequence DESC LIMIT 40""")]
 
 
 def _dpapi(data, decrypt):

@@ -11,7 +11,7 @@ function merge(previous:ChatTurn[], incoming:ChatTurn[]) {
   return [...turns.values()].sort((a,b)=>a.sequence-b.sequence)
 }
 
-export function useConversation(workspace:Workspace, report:Report) {
+export function useConversation(workspace:Workspace, report:Report, decision?:string) {
   const [turns,setTurns]=useState<ChatTurn[]>([])
   const [older,setOlder]=useState(false)
   const [loading,setLoading]=useState(true)
@@ -55,6 +55,13 @@ export function useConversation(workspace:Workspace, report:Report) {
     return ()=>{mounted.current=false}
   },[])
 
+  const previousDecision=useRef(decision)
+  useEffect(()=>{
+    if(previousDecision.current===decision)return
+    previousDecision.current=decision
+    void load().catch(e=>{if(mounted.current)setHistoryError(message(e))})
+  },[decision])
+
   useEffect(()=>{
     if(!pending || sending || !workspace.symbol)return
     let cancelled=false
@@ -77,7 +84,7 @@ export function useConversation(workspace:Workspace, report:Report) {
     finally{if(mounted.current)setWorking(false)}
   }
 
-  async function send(input:{interval:string,text:string,model:string,language:string,image:string,imageInterval:string|null}) {
+  async function send(input:{interval:string,contextMinutes:number,text:string,model:string,language:string,image:string,imageInterval:string|null}) {
     if(busyRef.current||pending||!workspace.symbol)return null
     busyRef.current=true
     setSending(true)

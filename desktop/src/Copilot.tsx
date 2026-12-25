@@ -1,15 +1,20 @@
 
 import {useEffect,useRef,useState, type RefObject} from 'react'
-import {Camera, ImagePlus, Sparkles, ArrowUpRight, Check, X, Layers3, LoaderCircle, ScanLine, SlidersHorizontal, Pin, RotateCcw, Eye, EyeOff} from 'lucide-react'
+import {Camera, ImagePlus, Sparkles, ArrowUpRight, Check, X, Layers3, LoaderCircle, ScanLine, SlidersHorizontal, Pin, RotateCcw, Eye, EyeOff, History, Plus} from 'lucide-react'
 import {useLocale} from './locale'
 import {type ChatTurn, type Drawing, type Report, type Workspace} from './api'
+import {DecisionCard,usePilotLabels} from './Pilot'
 import {useConversation} from './conversation'
+import {candleCount,periodLabel} from './candleContext'
+import {workspaceKey} from './sessionDraft'
 import {Crop} from './Crop'
 import {Dictation} from './Dictation'
 
 type Props=Workspace & {
-  interval:string,drawings:Drawing[],commit:(v:Drawing[])=>void,drawingsReady:boolean,
+  pilot?:import('./api').Run,clarify:(text:string)=>Promise<void>,
+  interval:string,contextMinutes:number,drawings:Drawing[],commit:(v:Drawing[])=>void,drawingsReady:boolean,
   capture:RefObject<(()=>Promise<string>)|null>,model:string,modelName?:string,
+  effort?:string|null,openHistory:()=>void,newChat:()=>void,opening:boolean,
   nativeChat:boolean,signed:boolean,settings:()=>void,previewDrawings:(rows:Drawing[])=>void,canPlan:boolean,
   resolve:(turn:ChatTurn,index:number,accepted:boolean)=>Promise<ChatTurn['handled']>,
   plan:(turn:ChatTurn)=>void,report:Report
@@ -20,10 +25,12 @@ function storedText(key:string){
   catch{return ''}
 }
 
-export function Copilot({symbol,env,interval,drawings,commit,drawingsReady,capture,model,modelName,
+export function Copilot({symbol,env,chatId,interval,contextMinutes,drawings,commit,drawingsReady,capture,model,modelName,
+  effort,openHistory,newChat,opening,pilot,clarify,
   nativeChat,signed,settings,previewDrawings,canPlan,resolve,plan,report}:Props){
   const {t,language,fmt,names,locale,intervalName,localize}=useLocale()
-  const draftKey='ai-trader.chat-draft/'+env+'/'+symbol
+  const draftKey='ai-trader.chat-draft/'+workspaceKey({env,symbol,chatId})
+  const modelLabel=modelName?modelName+' ['+(effort||t.defaultEffort)+']':signed?t.pickModel:t.modelSignIn
   const [text,setText]=useState(()=>storedText(draftKey))
   const [image,setImage]=useState<{data:string,interval:string}|null>(null)
   const [crop,setCrop]=useState<{data:string,interval:string}|null>(null)
@@ -34,9 +41,20 @@ export function Copilot({symbol,env,interval,drawings,commit,drawingsReady,captu
   const scroll=useRef<HTMLDivElement>(null)
   const follow=useRef(true)
   const mounted=useRef(false)
-  const conversation=useConversation({symbol,env},report)
+  const w=usePilotLabels()
+  const conversation=useConversation({symbol,env,chatId},report,pilot?.history.at(-1)?.id)
   const {turns,pending,sending,loading,historyError}=conversation
-  const busy=pending||sending
+  const [applying,setApplying]=useState(false)
+  const busy=pending||sending||applying
+  async function sendClarification(){
+    if(!text.trim()||busy||dictating||image||text.trim().length>4000)return
+    setApplying(true)
+    try{
+      await clarify(text.trim())
+      if(mounted.current)setText('')
+    }catch(error){report(error)}
+    finally{if(mounted.current)setApplying(false)}
+  }
   const activeReply=turns.find(turn=>turn.id===overlay)
   const dates=new Intl.DateTimeFormat(locale,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
 
@@ -96,7 +114,7 @@ export function Copilot({symbol,env,interval,drawings,commit,drawingsReady,captu
     const prompt=text.trim()
     if(!prompt||busy||dictating||loading||!drawingsReady)return
     follow.current=true
-    const answer=await conversation.send({text:prompt,interval,model,language,
+    const answer=await conversation.send({text:prompt,interval,contextMinutes,model,language,
       image:image?.data||'',imageInterval:image?.interval||null})
     if(!mounted.current||!answer)return
     if(answer.status==='completed'){
@@ -119,9 +137,9 @@ export function Copilot({symbol,env,interval,drawings,commit,drawingsReady,captu
   return <div className="assistant">
     <div className="titleRow chatHeader">
       <h3><Sparkles className="lavender" size={17}/>Copilot</h3>
-      <small className="chatModelLabel" title={modelName}>
-        {modelName||(signed?t.pickModel:t.modelSignIn)}
-      </small>
+      <small className="chatModelLabel" title={modelLabel}>{modelLabel}</small>
+      <button title={t.chats} aria-label={t.chats} onClick={openHistory} disabled={opening||dictating}><History size={17}/></button>
+      <button title={t.newChat} aria-label={t.newChat} onClick={newChat} disabled={opening||dictating}><Plus size={18}/></button>
     </div>
     <div className="scroller stack chatHistory" ref={scroll} onScroll={event=>{
       const {scrollHeight,scrollTop,clientHeight}=event.currentTarget
@@ -145,6 +163,10 @@ export function Copilot({symbol,env,interval,drawings,commit,drawingsReady,captu
         </div>
       </>}
       {turns.map(turn=>{
+        if(turn.answer?.decision)return <article className="pilotCard" key={turn.id}>
+          <div className="row lavender"><Sparkles size={15}/> AI Autopilot · {dates.format(turn.created*1000)}</div>
+          <DecisionCard item={turn.answer.decision}/>
+        </article>
         const remaining=turn.answer?.drawings.map((d,index)=>({d,index})).filter(({index})=>!turn.handled[index])||[]
         return <article className="chatTurn" key={turn.id}>
           <div className="chatQuestion">
@@ -204,7 +226,9 @@ export function Copilot({symbol,env,interval,drawings,commit,drawingsReady,captu
     <div className="compose">
       {nativeChat&&dictating&&<p>{t.voiceConsent}</p>}
       <div className="context"><i className="dot"/>{symbol} · {intervalName(interval)}
-        <span>{t.context} {drawings.length}</span>
+        <span title={t.contextPeriod+' · '+t.candleCount+' ≤ '+fmt(candleCount(contextMinutes,interval),0)}>
+          <Eye size={14} color="#89c5ff"/>{periodLabel(contextMinutes,t)} · {t.drawingsCount} {drawings.length}
+        </span>
       </div>
       <div className="inputBox">
         {image&&<div className="row previewImage">
@@ -228,7 +252,9 @@ export function Copilot({symbol,env,interval,drawings,commit,drawingsReady,captu
             onClick={ask}>{t.analyze}<ArrowUpRight size={15}/></button>
         </div>
       </div>
-      <small>{t.chatPrivacy}</small>
+      {pilot&&!!text.trim()&&<button className="secondary wide" disabled={busy||dictating||!!image||text.trim().length>4000}
+        onClick={sendClarification}>{w('apply')} · {text.trim().length}/4000</button>}
+      <small>{pilot?w('chatHint'):t.chatPrivacy}</small>
     </div>
     {crop&&<Crop src={crop.data} done={result=>{setCrop(null);if(result)setImage({data:result,interval:crop.interval})}}/>}
   </div>

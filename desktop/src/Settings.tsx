@@ -3,11 +3,16 @@ import {FileText, Globe2, KeyRound, RefreshCw, ShieldCheck, Sparkles, UserRound,
 import {useLocale} from './locale'
 import {PlanLimits} from './PlanLimits'
 import {Diagnostics} from './Diagnostics'
-import {call, message, type State, type Env, type Account} from './api'
+import {call, message, type State, type Env, type Account, type Candle} from './api'
+import {candleCount,contextKey,estimateCandleTokens} from './candleContext'
 
 export type ProfileSection='bybit'|'chatgpt'|'general'
+type ContextProps={
+  symbol:string,interval:string,candles:Candle[],contextMinutes:number,setContextMinutes:(minutes:number)=>void
+}
 type Props={
   section:ProfileSection
+  context:ContextProps
   state:State
   env:Env
   changeMode:(value:Env)=>void
@@ -16,7 +21,48 @@ type Props={
   reload:()=>Promise<void>
 }
 
-export function Settings({section,state,env,changeMode,close,credentialsChanged,reload}:Props){
+function CandleContext({symbol,interval,candles,contextMinutes,setContextMinutes}:ContextProps){
+  const {t,intervalName,fmt}=useLocale()
+  const [hours,setHours]=useState(String(Math.floor(contextMinutes/60)))
+  const [minutes,setMinutes]=useState(String(contextMinutes%60).padStart(2,'0'))
+  const [saved,setSaved]=useState(true)
+  const total=Number(hours)*60+Number(minutes)
+  const valid=/^\d+$/.test(hours)&&/^\d+$/.test(minutes)&&Number(minutes)<60&&Number.isSafeInteger(total)&&total>0
+  const count=valid?candleCount(total,interval):0
+
+  function apply(){
+    if(!valid)return
+    setContextMinutes(total)
+    try{
+      localStorage.setItem(contextKey,String(total))
+      setSaved(true)
+    }catch{setSaved(false)}
+  }
+
+  return <section className="stack" aria-labelledby="context-heading">
+    <div className="titleRow">
+      <h3 id="context-heading">{t.contextPeriod}</h3>
+      <small>{symbol} · {intervalName(interval)}</small>
+    </div>
+    <div className="row" style={{alignItems:'flex-end'}}>
+      <label>{t.contextHours}
+        <input type="number" min={0} step={1} required value={hours} onChange={e=>setHours(e.target.value)}/>
+      </label>
+      <label>{t.contextMinutes}
+        <input type="number" min={0} max={59} step={1} required value={minutes} onChange={e=>setMinutes(e.target.value)}/>
+      </label>
+      <button type="button" className="secondary" disabled={!valid||(saved&&total===contextMinutes)} onClick={apply}>{t.apply}</button>
+    </div>
+    <div aria-live="polite">
+      {valid?<strong className="positive">{t.candleCount} ≤ {fmt(count,0)} · {t.tokens} ≈ {fmt(estimateCandleTokens(count,candles),0)}</strong>
+        :<small className="negative">{t.invalidContext}</small>}
+      <small>{t.contextHint}</small>
+      {!saved&&<small className="negative">{t.contextNotSaved}</small>}
+    </div>
+  </section>
+}
+
+export function Settings({section,state,context,env,changeMode,close,credentialsChanged,reload}:Props){
   const {signed,nativeChat,models,model,effort,limits}=state
   const selected=models.find(option=>option.id===model)
   const {t, language, changeLanguage, saved, localize}=useLocale()
@@ -53,7 +99,7 @@ export function Settings({section,state,env,changeMode,close,credentialsChanged,
   }
 
   function switchEnvironment(value:Env){
-    if(value===env||busy||state.active)return
+    if(value===env||busy||state.sessions.length)return
     changeMode(value)
     setKey('')
     setSecret('')
@@ -84,12 +130,12 @@ export function Settings({section,state,env,changeMode,close,credentialsChanged,
           <h3 id="mode-label">{t.tradingMode}</h3>
           <div className="segments" role="group" aria-labelledby="mode-label">
             {(['Demo','Live'] as const).map(value=><button type="button" key={value}
-              aria-pressed={value===env} disabled={!!busy||!!state.active}
+              aria-pressed={value===env} disabled={!!busy||!!state.sessions.length}
               className={value===env?(value==='Demo'?'chosen':'short'):''}
               onClick={()=>switchEnvironment(value)}>{value}</button>)}
           </div>
         </div>
-        {state.active&&<small>{t.modeLocked}</small>}
+        {!!state.sessions.length&&<small>{t.modeLocked}</small>}
         {env==='Live'&&<small className="negative">{t.realMoney}</small>}
         <hr/>
         <div className="titleRow">
@@ -100,7 +146,7 @@ export function Settings({section,state,env,changeMode,close,credentialsChanged,
           <div className="row profileActions">
             <button type="button" className="secondary" disabled={!!busy}
               onClick={()=>perform('account',{env})}>{t.checkBalance}</button>
-            <button type="button" className="negative" disabled={!!busy||!!state.active}
+            <button type="button" className="negative" disabled={!!busy||!!state.sessions.length}
               onClick={()=>perform('disconnect',{env})}>{t.removeKey}</button>
           </div>
           {account&&<p>{t.equity} · {account.equity||'—'} &nbsp; {t.margin} · {account.available||'—'}</p>}
@@ -111,7 +157,7 @@ export function Settings({section,state,env,changeMode,close,credentialsChanged,
           <label>API Secret<input type="password" autoComplete="new-password" disabled={!!busy} value={secret}
             onChange={event=>setSecret(event.target.value)}/></label>
           <button type="button" className="secondary wide"
-            disabled={!!busy||!!state.active||!key.trim()||!secret.trim()}
+            disabled={!!busy||!!state.sessions.length||!key.trim()||!secret.trim()}
             onClick={()=>perform('connect',{key,secret,env})}>
             <ShieldCheck size={16}/>{t.verifySave} · {env}
           </button>
@@ -171,6 +217,8 @@ export function Settings({section,state,env,changeMode,close,credentialsChanged,
           </div>
         </div>
         {!saved&&<div className="warning" role="alert">{t.notSaved}</div>}
+        <hr/>
+        <CandleContext {...context}/>
         <hr/>
         <button type="button" className="secondary wide" onClick={()=>showDiagnostics(true)}>
           <FileText size={16}/>{t.diagnostics}

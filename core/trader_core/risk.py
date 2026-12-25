@@ -38,7 +38,7 @@ class Rules(BaseModel):
     level: Money | None
 
 
-def calculate(rules: Rules, instrument, ticker, rate, connected):
+def calculate(rules: Rules, instrument, ticker, rate, connected, *, groups=1):
     buy = rules.side == "Buy"
     direction = 1 if buy else -1
     tick = D(instrument["priceFilter"]["tickSize"])
@@ -65,7 +65,8 @@ def calculate(rules: Rules, instrument, ticker, rate, connected):
     if rules.signal == "now":
         quote = D(ticker["ask1Price" if buy else "bid1Price"])
         require(quote > 0 and (quote - prices[0]) * direction > 0, "Первая цена пересекает стакан. Нужен PostOnly.")
-    budget = min(rules.capital * rules.risk / 100, rules.lossLimit)
+    session_budget = min(rules.capital * rules.risk / 100, rules.lossLimit)
+    budget = session_budget / groups
     weights = [rules.factor ** index for index in range(len(prices))]
     notionals = [w * p for p, w in zip(prices, weights)]
     costs = [abs(p - rules.stop) + (p + rules.stop) * rate / 100
@@ -85,6 +86,7 @@ def calculate(rules: Rules, instrument, ticker, rate, connected):
     return {
         **rules.model_dump(mode="json"), "id": group, "validUntil": int(time.time()) + 90,
         "connected": connected, "rate": string(rate), "budget": string(budget),
+        "sessionBudget": string(session_budget),
         "loss": string(loss), "average": string(volume / sum(quantities)), "volume": string(volume),
         "orders": [{"link": f"at-{group}-{i}", "price": string(p), "qty": string(q), "state": "draft"}
                    for i, (p, q) in enumerate(zip(prices, quantities))],

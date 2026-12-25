@@ -1,25 +1,28 @@
 import {useEffect, useMemo, useRef, useState, type PointerEvent, type RefObject} from 'react'
 import {CandlestickSeries, ColorType, createChart, type IChartApi, type ISeriesApi, type Logical, type UTCTimestamp} from 'lightweight-charts'
-import {Crosshair, Minus, TrendingUp, Square, ListFilter, Undo2, Trash2, Maximize, LoaderCircle, RefreshCw, SlidersHorizontal} from 'lucide-react'
+import {Crosshair, Minus, TrendingUp, Square, ListFilter, Undo2, Trash2, Maximize, LoaderCircle, RefreshCw, SlidersHorizontal, Eye, ArrowRight} from 'lucide-react'
 import {useLocale} from './locale'
-import {fibLevels, type Candle, type Drawing, type Plan, type Report} from './api'
+import {call, fibLevels, message, type Candle, type Drawing, type Plan, type Report} from './api'
 import {StudyDialog} from './StudyDialog'
 import {calculateStudies, loadStudies, storageKey, supportsOI, type Studies} from './studies'
 import {createStudySeries, type ChartStudies} from './studySeries'
 import {observeLayout, StudyLabels, useOpenInterest, type PaneLayout} from './StudyLabels'
+import {candleCount,periodLabel} from './candleContext'
 
 type Tool = Drawing['kind']|'pointer'
 type Point = {p:number,t:number}
+export type ChartWindow = {from:number,to:number|null}
 type Props = {
-  symbol:string, report:Report, candles:Candle[], tick:string, interval:string, setInterval:(v:string)=>void, drawings:Drawing[],
+  symbol:string, report:Report, candles:Candle[], tick:string, interval:string, contextMinutes:number, drawings:Drawing[],
+  initialWindow?:ChartWindow, setInterval:(v:string,view?:ChartWindow)=>void, prepend:(before:number,rows:Candle[])=>void,
   commit:(next:Drawing[])=>void, proposed:Drawing[], capture:RefObject<(()=>Promise<string>)|null>,
   undo:()=>void, canUndo:boolean, drawingEnabled:boolean, plan:Plan|null, error:string, retry:()=>void
 }
 const tools = {pointer:Crosshair,level:Minus,trend:TrendingUp,zone:Square,fib:ListFilter}
 const colors = ['#b2c4cd','#ff8192','#f8bf60','#8fd6ad','#42daba','#69bdf7','#b2c4cd']
 
-export function Chart({symbol,report,candles,tick,interval,setInterval,drawings,commit,proposed,capture,undo,canUndo,drawingEnabled,plan,error,retry}:Props){
-  const {t,fmt,names,steps,locale}=useLocale()
+export function Chart({symbol,report,candles,tick,interval,contextMinutes,setInterval,initialWindow,prepend,drawings,commit,proposed,capture,undo,canUndo,drawingEnabled,plan,error,retry}:Props){
+  const {t,fmt,names,steps,locale,localize}=useLocale()
   const host=useRef<HTMLDivElement>(null), svg=useRef<SVGSVGElement>(null)
   const api=useRef<IChartApi|null>(null)
   const prices=useRef<ISeriesApi<'Candlestick'>|null>(null)
@@ -32,6 +35,9 @@ export function Chart({symbol,report,candles,tick,interval,setInterval,drawings,
   const interest=useOpenInterest(symbol,interval,config.enabled.oi&&oiAvailable)
   const count=Object.entries(config.enabled).filter(([id,on])=>on&&(id!=='oi'||oiAvailable)).length
   const first=useRef<number>(0)
+  const oldest=candles[0]?.[0]
+  const [loadingOlder,setLoadingOlder]=useState(false)
+  const [historyError,setHistoryError]=useState('')
   const [tool,setTool]=useState<Tool>('pointer')
   const [anchor,setAnchor]=useState<Point|null>(null)
   const [cursor,setCursor]=useState<Point|null>(null)
@@ -41,6 +47,35 @@ export function Chart({symbol,report,candles,tick,interval,setInterval,drawings,
   const [,paint]=useState(0)
   const seconds=interval==='D'?86400:Number(interval)*60
   const digits=tick.replace(/0+$/,'').split('.')[1]?.length||0
+  const contextStart=useMemo(()=>{
+    const latest=candles.at(-1)?.[0]
+    if(latest===undefined)return
+    const cutoff=latest-(candleCount(contextMinutes,interval)-1)*seconds
+    return candles.find(row=>row[0]>=cutoff)?.[0]
+  },[candles,interval,seconds,contextMinutes])
+
+  function contextBand(){
+    const scale=api.current?.timeScale()
+    const latest=candles.at(-1)?.[0]
+    if(!scale||!layout.width||contextStart===undefined||latest===undefined)return null
+    const start=scale.timeToCoordinate(contextStart as UTCTimestamp)
+    const end=scale.timeToCoordinate(latest as UTCTimestamp)
+    if(start===null||end===null)return null
+    // Cover the complete slots of both endpoint candles, including a one-bar window.
+    const half=scale.options().barSpacing/2
+    const left=start-half,right=end+half
+    const offscreen=left>=layout.width
+    const period=periodLabel(contextMinutes,t)
+    const iconX=layout.width-(offscreen?43:25)
+    return <g pointerEvents="none" role="img" aria-label={t.contextPeriod+' · '+period}>
+      <rect x={left} y={1} width={right-left} height={7} rx={2} fill="#489fff" fillOpacity={.38}/>
+      <path d={`M${left} 9V2H${right}V9`} fill="none" stroke="#75bbff" strokeOpacity={.9} strokeWidth={1.5}/>
+      <Eye x={iconX} y={11} size={16} color="#89c5ff"/>
+      {offscreen&&<ArrowRight x={iconX+19} y={12} size={14} color="#89c5ff"/>}
+      {layout.width>=620&&<text x={iconX-6} y={23} textAnchor="end" fill="#9bceff"
+        stroke="#0d131b" strokeWidth={3} paintOrder="stroke">Copilot · {period}</text>}
+    </g>
+  }
 
   function applyStudies(next:Studies){
     configure(next)
@@ -48,6 +83,13 @@ export function Chart({symbol,report,candles,tick,interval,setInterval,drawings,
     try{
       localStorage.setItem(storageKey,JSON.stringify(next))
     }catch{report(t.studiesNotSaved)}
+  }
+
+  function changeInterval(next:string){
+    const range=api.current?.timeScale().getVisibleRange()
+    const latest=candles.at(-1)?.[0]
+    if(!range||!latest)return setInterval(next)
+    setInterval(next,{from:Number(range.from),to:Number(range.to)===latest?null:Number(range.to)+seconds})
   }
 
   function reset(){
@@ -104,9 +146,47 @@ export function Chart({symbol,report,candles,tick,interval,setInterval,drawings,
     prices.current!.setData(candles.map(([t,o,h,l,c])=>({
       time:t as UTCTimestamp,open:+o,high:+h,low:+l,close:+c
     })))
-    if(initial)reset()
+    if(initial){
+      if(initialWindow){
+        const last=candles.length-1,latest=candles[last][0]
+        const from=last+Math.floor((initialWindow.from-latest)/seconds)
+        const to=initialWindow.to===null?last+8:last+Math.ceil((initialWindow.to-latest)/seconds)-1
+        api.current!.timeScale().setVisibleLogicalRange({from:Math.min(from,to-12),to})
+      }else reset()
+    }
     paint(n=>n+1)
   },[candles])
+  useEffect(()=>{
+    if(!oldest||historyError)return
+    const scale=api.current!.timeScale()
+    // Each cursor is requested once. Prepending moves logical indices while
+    // Lightweight Charts keeps the viewport anchored to the same timestamps.
+    let requested=false,cancelled=false
+    async function loadOlder(){
+      const range=scale.getVisibleLogicalRange()
+      if(requested||!range||range.from>120)return
+      requested=true
+      setLoadingOlder(true)
+      try{
+        const page=await call<Candle[]>('candleHistory',{symbol,interval,before:oldest})
+        if(cancelled)return
+        const rows=page.filter(row=>row[0]<oldest)
+        if(rows.length)prepend(oldest,rows)
+      }catch(e){
+        if(!cancelled)setHistoryError(message(e))
+      }finally{
+        if(!cancelled)setLoadingOlder(false)
+      }
+    }
+    scale.subscribeVisibleLogicalRangeChange(loadOlder)
+    // An unusually wide window may need more than one page without a new gesture.
+    const frame=requestAnimationFrame(loadOlder)
+    return ()=>{
+      cancelled=true
+      cancelAnimationFrame(frame)
+      scale.unsubscribeVisibleLogicalRangeChange(loadOlder)
+    }
+  },[symbol,interval,oldest,historyError,prepend])
   useEffect(()=>{
     charts.current?.render(candles,values,config.enabled)
     paint(n=>n+1)
@@ -240,7 +320,7 @@ export function Chart({symbol,report,candles,tick,interval,setInterval,drawings,
     {price:plan.stop,label:'SL',color:'#ff7184'},...(plan.target?[{price:plan.target,label:'TP',color:'#44dcbb'}]:[])]:[]
   return <section className="plot">
     <div className="steps row">
-      {steps.map(([k,label])=><button key={k} className={k===interval?'chosen':''} onClick={()=>setInterval(k)}>{label}</button>)}
+      {steps.map(([k,label])=><button key={k} className={k===interval?'chosen':''} onClick={()=>changeInterval(k)}>{label}</button>)}
       <span className="spacer"/>
       <button className="studyButton" aria-haspopup="dialog" aria-expanded={menu}
         onClick={()=>{choose('pointer');openMenu(true)}}>
@@ -268,6 +348,7 @@ export function Chart({symbol,report,candles,tick,interval,setInterval,drawings,
             if(drag&&drawingEnabled){commit(drawings.map((d,i)=>i===drag.index?drag.shape:d));setDrag(null)}
           }} onPointerCancel={()=>setDrag(null)}>
           <svg width={layout.width} height={layout.height} overflow="hidden">
+            {contextBand()}
             {drawingEnabled&&tool!=='pointer'&&<rect width="100%" height="100%" fill="transparent" pointerEvents="all"/>}
             {drawings.map((d,i)=>render(drag?.index===i?drag.shape:d,i))}
             {proposed.map((d,i)=>render(d,i,true))}
@@ -285,6 +366,11 @@ export function Chart({symbol,report,candles,tick,interval,setInterval,drawings,
         </svg>
         {tool!=='pointer'&&<div className="mode">{names[tool]} · {tool==='level'?t.choosePrice:anchor?t.secondPoint:t.firstPoint} · Esc</div>}
         {!bar&&!error&&<div className="empty row"><LoaderCircle className="spin"/> {t.loading}</div>}
+        {!error&&tool==='pointer'&&loadingOlder&&<div className="mode row" role="status" style={{pointerEvents:'none'}}>
+          <LoaderCircle size={14} className="spin"/>{t.olderCandles}
+        </div>}
+        {!error&&tool==='pointer'&&historyError&&<button className="mode negative" title={localize(historyError)}
+          onClick={()=>setHistoryError('')}><RefreshCw size={14}/>{t.retryCandles}</button>}
         {error&&<button className="mode negative" onClick={retry}><RefreshCw size={14}/>{error}</button>}
       </div>
     </div>

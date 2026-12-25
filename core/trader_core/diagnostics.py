@@ -12,12 +12,13 @@ from . import VERSION
 
 RETENTION_MS = 7 * 24 * 60 * 60 * 1000
 EXPORT_LIMIT = 1500
-PERIODIC = frozenset({"state", "market", "openInterest", "account", "chatHistory"})
+PERIODIC = frozenset({"state", "market", "candleHistory", "openInterest", "account", "chatHistory", "listChats", "openChat"})
 TRACKED = frozenset({
-    "catalog", "state", "market", "openInterest", "drawings", "save", "analyze",
+    "catalog", "state", "market", "candleHistory", "openInterest", "drawings", "save", "analyze",
     "login", "loginNative", "models", "selectModel", "selectEffort", "refreshLimits",
     "transcribe", "openUsage", "logout", "connect", "disconnect", "account",
-    "preview", "confirm", "stop", "reconcile", "diagnosticReport", "chatHistory", "chatPin", "resolveDrawing",
+    "pilotControl", "preview", "confirm", "stop", "reconcile", "diagnosticReport", "chatHistory", "chatPin", "resolveDrawing",
+    "openChat", "listChats", "finishChat",
 })
 
 
@@ -71,6 +72,8 @@ class Diagnostics:
         provider = provider_code = None
         if isinstance(error, ServiceFault):
             provider, provider_code = error.provider, error.code
+        elif isinstance(error, sqlite3.Error):
+            provider, provider_code = "SQLite", getattr(error, "sqlite_errorcode", None)
         elif type(error) is ValueError:
             match = re.match(r"^Bybit · [a-z/-]+ · (-?\d{1,8})\. ", str(error))
             if match:

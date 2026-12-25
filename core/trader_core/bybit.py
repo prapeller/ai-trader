@@ -9,6 +9,7 @@ import httpx
 
 URL = {"Demo": "https://api-demo.bybit.com", "Live": "https://api.bybit.com"}
 PUBLIC = URL["Live"]
+CANDLE_PAGE_SIZE = 1000
 
 
 def require(condition, message):
@@ -84,10 +85,36 @@ class Exchange:
         require(rows, "Нет активных бессрочных контрактов USDT.")
         return rows
 
-    async def candles(self, symbol, interval, limit):
-        rows = await self.call("market/kline", {"category": "linear", "symbol": symbol,
-                                               "interval": interval, "limit": limit})
+    async def candles(self, symbol, interval, limit, *, before=None):
+        params = {"category": "linear", "symbol": symbol, "interval": interval, "limit": limit}
+        if before is not None:
+            # Chart timestamps are seconds. Exclude the first candle already on screen.
+            params["end"] = before * 1000 - 1
+        rows = await self.call("market/kline", params)
         return [[int(row[0]) // 1000, *row[1:6]] for row in reversed(rows["list"])]
+
+    async def context_candles(self, symbol, interval, minutes):
+        # Include the forming candle and round a partial interval up to a full bar.
+        step = 1440 if interval == "D" else int(interval)
+        remaining = (minutes + step - 1) // step
+        pages = []
+        before = None
+        while remaining:
+            limit = min(remaining, CANDLE_PAGE_SIZE)
+            page = await self.candles(symbol, interval, limit, before=before)
+            if before is not None:
+                page = [row for row in page if row[0] < before]
+            if not page:
+                break
+            if not pages:
+                start = page[-1][0] - (remaining - 1) * step * 60
+            pages.append(page)
+            before = page[0][0]
+            if before <= start or len(page) < limit:
+                break
+            remaining -= len(page)
+        require(pages, "Для контракта нет свечей.")
+        return [row for page in reversed(pages) for row in page if row[0] >= start]
 
     async def open_interest(self, symbol, interval):
         periods = {"5": "5min", "15": "15min", "30": "30min", "60": "1h", "240": "4h", "D": "1d"}
@@ -147,3 +174,20 @@ class Exchange:
 
     async def cancel(self, symbol, link):
         await self.call("order/cancel", {"category": "linear", "symbol": symbol, "orderLinkId": link}, write=True)
+
+    async def amend_entry(self, symbol, link, price):
+        ack = await self.call("order/amend", dict(category="linear", symbol=symbol,
+                              orderLinkId=link, price=price), write=True)
+        require(ack["orderLinkId"] == link, "Не совпал идентификатор заявки.")
+
+    async def tighten(self, plan, price):
+        await self.call("position/trading-stop", dict(category="linear", symbol=plan["symbol"],
+                        positionIdx=0, stopLoss=price, slTriggerBy=plan["trigger"],
+                        slOrderType="Market", tpslMode="Full"), write=True)
+
+    async def reduce(self, plan, qty, link):
+        args = dict(category="linear", symbol=plan["symbol"], positionIdx=0,
+                    side="Sell" if plan["side"] == "Buy" else "Buy",
+                    orderType="Market", reduceOnly=True, qty=qty, orderLinkId=link)
+        ack = await self.call("order/create", args, write=True)
+        require(ack["orderLinkId"] == link, "Не совпал идентификатор заявки.")

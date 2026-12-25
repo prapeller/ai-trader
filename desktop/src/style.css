@@ -57,7 +57,12 @@ main.Live header{box-shadow:inset 0 2px var(--red)}
 .profileMode.Live{color:var(--red);background:#42252b}
 main.Live .profileButton{border-color:#70404d}
 .monitor{color:var(--green)}
-.layout{flex:1;display:grid;grid-template-columns:minmax(0,1fr) clamp(354px,28vw,432px);gap:8px;padding:8px 8px 0;min-height:0}
+.layout{flex:1;display:grid;padding:8px 8px 0;min-height:0}
+.panelDivider{display:grid;place-items:center;cursor:col-resize;touch-action:none;user-select:none;outline:none}
+.panelDivider::before{content:"";width:3px;height:40px;border-radius:4px;background:#344355;transition:background .12s}
+.panelDivider:is(:hover,:active,:focus-visible){background:#51dcb610}
+.panelDivider:is(:hover,:active,:focus-visible)::before{background:var(--green)}
+.left{container-type:inline-size}
 .left,aside{display:flex;flex-direction:column;min-width:0;min-height:0;border-radius:10px;border:1px solid var(--edge);background:var(--bg);overflow:hidden}
 .quote{padding:13px 20px 13px 10px;gap:clamp(18px,2.1vw,40px);flex:none;border-bottom:1px solid var(--edge)}
 .quote strong{font-size:20px;letter-spacing:-.35px;line-height:1.3}
@@ -100,7 +105,7 @@ aside{background:#101720}
 .tab,.assistant{flex:1;min-height:0}
 .assistant{height:100%;display:flex;flex-direction:column}
 .scroller{overflow-y:auto;min-height:0;flex:1;padding:20px}
-.chatModelLabel{max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute)}
+.chatModelLabel{flex:1;min-width:0;text-align:right;overflow-wrap:anywhere;color:var(--mute)}
 .intro{margin:clamp(7px,4vh,58px) auto 8px;text-align:center;padding:0 8px}
 .intro h2{margin-bottom:8px}
 .intro p{max-width:310px;color:#99a9b9;line-height:1.55}
@@ -112,8 +117,8 @@ aside{background:#101720}
 .item{border-bottom:1px solid var(--edge);padding-bottom:6px;gap:5px;font-size:13px}
 .compose{padding:13px 17px 17px}
 .compose p{margin-bottom:9px}
-.context{font-size:12px;color:#c9d6e5;gap:7px;margin:0 2px 10px}
-.context span{margin-left:auto;color:var(--mute)}
+.context{font-size:12px;color:#c9d6e5;gap:7px;margin:0 2px 10px;flex-wrap:wrap}
+.context span{margin-left:auto;color:var(--mute);display:inline-flex;align-items:center;gap:5px}
 .compose>small{font-size:11px;margin-top:8px;color:#8291a3}
 .inputBox{background:#151f2c;border:1px solid #324153;border-radius:13px;padding:10px;box-shadow:0 4px 15px #0001}
 .inputBox:focus-within{border-color:#408374}
@@ -186,12 +191,21 @@ dd{text-align:right;margin:0}
 .studyFoot small{font-size:12px}
 .studyFoot button{white-space:nowrap}
 .chartLegend{pointer-events:none;user-select:none;font:11px 'Segoe UI',Ubuntu,Arial,sans-serif;paint-order:stroke;stroke:#0d131b;stroke-width:3px;stroke-linejoin:round}
-@media(max-width:1150px){.steps{padding-inline:7px;gap:2px}.steps button{padding-inline:8px}.steps .studyButton{padding-inline:7px}}
+@container (max-width:760px){
+  .steps{padding-inline:7px;gap:2px}
+  .steps button{padding-inline:8px}
+  .steps .studyButton{padding-inline:7px}
+  .quote .bid{display:none}
+  .quote{gap:18px}
+  .ohlc{gap:8px}
+}
 .diagnosticModal{width:min(660px,92vw)}
 .diagnosticModal .titleRow h2{flex:1}
 .diagnosticModal .diagnosticPresets{flex-wrap:wrap}
 .diagnosticModal textarea{resize:vertical;min-height:120px;font-family:Consolas,monospace;font-size:12px}
-.chatHeader{padding:14px 19px;border-bottom:1px solid var(--edge)}
+.chatHeader{padding:9px 13px 9px 17px;border-bottom:1px solid var(--edge);gap:4px}
+.chatHeader button{padding:7px}
+.chatHeader h3{margin-right:5px}
 .chatHistory{overflow-anchor:none}
 .chatTurn{display:grid;gap:12px;min-width:0}
 .chatQuestion{margin-left:17px;padding:8px 11px 11px;background:#182532;border:1px solid #293d51;border-radius:12px 12px 4px 12px}
@@ -214,4 +228,37 @@ dd{text-align:right;margin:0}
 .profileNav button{flex:1;padding:9px 10px;border-radius:7px}
 .profileContent{min-height:0;overflow:auto;padding:17px 22px 22px}
 .profileActions{flex-wrap:wrap}
+.profileDialog.historyDialog{width:min(650px,92vw);max-height:85vh}
+.historyDialog .profileContent{gap:10px}
+.historyItem{background:#101821;border:1px solid #293849;border-radius:11px;overflow:hidden}
+.historyItem.selected{border-color:#378977}
+.historyOpen{display:grid;width:100%;text-align:left;justify-content:stretch;grid-template-columns:minmax(0,1fr);padding:13px 15px}
+.historyOpen .row{color:var(--mute);gap:8px;flex-wrap:wrap}
+.historyOpen .row strong{color:#eaf1f9;font-size:14px}
+.historyOpen .row small{margin-left:auto}
+.historyOpen b{font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#e3edf6}
+.historyOpen p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;color:var(--mute)}
+.historyControls{border-top:1px solid var(--edge);padding:4px 8px 4px 14px;gap:3px}
+.historyControls button:first-child{min-width:0;font-size:12px;text-align:left;padding-left:0;justify-content:flex-start}
+.historyActions{justify-content:flex-end;flex-wrap:wrap}
+.historyDialog .stack strong,.sessionInfo{overflow-wrap:anywhere}
+.sessionInfo{white-space:pre-wrap;background:var(--bg);color:#c6d6e5;font-size:13px;line-height:1.6;padding:13px;border-radius:9px}
 .segments button.short:disabled{background:#44252e;color:var(--red)}
+
+.pilotCard{padding:14px;border:1px solid #354556;border-radius:11px;background:#101b27;overflow-wrap:anywhere;min-width:0}
+.pilotCard.stack{gap:12px}
+.pilotCard textarea{resize:vertical;min-height:84px;line-height:1.55}
+.pilotCard details>*:not(summary){margin-top:9px}
+.pilotModes button{padding:9px 3px;font-size:12px}
+.pilotFrames{display:flex;flex-wrap:wrap;gap:3px;margin-top:5px}
+.pilotFrames button{padding:6px 8px;background:#172534}
+.pilotFrames button.chosen{color:var(--green);background:#143932;opacity:1}
+.pilotGrants{display:grid;gap:9px}
+.pilotCheck{display:flex;flex-direction:row;align-items:center;gap:9px;cursor:pointer;font-size:13px;line-height:1.45}
+.pilotCheck input[type=checkbox]{width:15px;height:15px;flex:none;margin:0;padding:0;accent-color:var(--green);cursor:pointer}
+.pilotDecision{display:grid;gap:6px;border-left:2px solid var(--lav);padding-left:12px;margin:6px 0}
+.pilotDecision b{color:var(--lav)}
+.pilotCard dl{grid-template-columns:1fr auto;gap:6px}
+.pilotCard dd{overflow-wrap:anywhere}
+.pilotCard summary,.tab.scroller details summary{cursor:pointer;color:var(--text)}
+.pilotCard button{white-space:normal}
